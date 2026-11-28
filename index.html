@@ -314,8 +314,36 @@ function sampleFaces(faces,max){
   return {faces:out, sampled:true};
 }
 
+/* 顶点焊接：按坐标容差合并重复顶点并重建面索引，剔除退化面与重复面。
+   STEP/STL 三角化常带重复顶点，不焊接会导致边不被共享、平面/曲面内部三角剖分线全部残留成乱线。 */
+function weldVertices(verts, faces, tol){
+  const T=tol||1e-4;
+  const map=new Map(), out=[], remap=new Array(verts.length);
+  const key=v=>`${Math.round(v.x/T)}_${Math.round(v.y/T)}_${Math.round(v.z/T)}`;
+  for(let i=0;i<verts.length;i++){
+    const k=key(verts[i]);
+    let ni=map.get(k);
+    if(ni==null){ ni=out.length; out.push(verts[i]); map.set(k,ni); }
+    remap[i]=ni;
+  }
+  const nf=[], seen=new Set();
+  for(const f of faces){
+    const a=remap[f[0]], b=remap[f[1]], c=remap[f[2]];
+    if(a==null||b==null||c==null) continue;
+    if(a===b||b===c||a===c) continue;
+    const s=[a,b,c].sort((x,y)=>x-y).join('_');
+    if(seen.has(s)) continue;
+    seen.add(s); nf.push([a,b,c]);
+  }
+  return {verts:out, faces:nf};
+}
+
 function meshOverall(verts, faces){
   if(!verts.length) return null;
+  const rawFaces=faces||[];
+  const sampled=sampleFaces(rawFaces, MAX_WIREFRAME_FACES);
+  const welded=weldVertices(verts, sampled.faces);
+  verts=welded.verts; faces=welded.faces;
   let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
   for(const v of verts){
     if(v.x<minX)minX=v.x; if(v.y<minY)minY=v.y; if(v.z<minZ)minZ=v.z;
@@ -328,10 +356,9 @@ function meshOverall(verts, faces){
     side:  convexHull(verts.map(v=>({x:v.y,y:v.z}))),
     top:   convexHull(verts.map(v=>({x:v.x,y:v.y})))
   };
-  const sampled=sampleFaces(faces||[], MAX_WIREFRAME_FACES);
-  const wireByView=buildWire(verts, sampled.faces);
-  return { overall, outlineByView, wireByView, count:verts.length, faceCount:faces?faces.length:0,
-    wireFaceCount:sampled.faces.length, sampled:sampled.sampled, verts, faces:faces||[] };
+  const wireByView=buildWire(verts, faces);
+  return { overall, outlineByView, wireByView, count:verts.length, faceCount:rawFaces.length,
+    wireFaceCount:sampled.faces.length, sampled:sampled.sampled, verts, faces:rawFaces };
 }
 
 /* 三角面法向：cross(v1-v0, v2-v0) */
